@@ -694,7 +694,7 @@ mod tests {
 
     #[test]
     fn solves_representative_norvig_puzzles() {
-        let puzzles = parse_puzzles(include_str!("../../tests/data/norvig-hard.txt")).unwrap();
+        let puzzles = parse_puzzles(include_str!("testdata/norvig-hard.txt")).unwrap();
         assert_eq!(puzzles.len(), 106);
         // Sample both ends of the corpus; the full set can be run with the CLI.
         for index in [0, puzzles.len() - 1] {

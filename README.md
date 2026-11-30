@@ -96,3 +96,24 @@ Compact and expanded puzzles can be mixed in a file. Each puzzle ends at the
 line that brings its cell count to exactly 81; no blank separator is required.
 Blank lines and lines whose first non-whitespace character is `#` are ignored,
 including within expanded grids.
+
+Puzzle collections in `src/bin/testdata` can be run directly, for example:
+
+```sh
+cargo run --release --bin sudoku -- < src/bin/testdata/top95.txt
+```
+
+Substitute any of these `.txt` files:
+
+| File | Puzzles | Source and format |
+| --- | ---: | --- |
+| `easy50.txt` | 50 | [Norvig](https://www.norvig.com/easy50.txt), expanded grids separated by `========` |
+| `top95.txt` | 95 | [Norvig](https://www.norvig.com/top95.txt), compact grids |
+| `hardest.txt` | 11 | [Norvig](https://www.norvig.com/hardest.txt), compact grids |
+| `norvig-easy50.txt` | 50 | [go-sudoku](https://github.com/eliben/go-sudoku/blob/main/inputs/norvig-easy50.txt), compact version of `easy50.txt` |
+| `norvig-hard.txt` | 106 | [go-sudoku](https://github.com/eliben/go-sudoku/blob/main/inputs/norvig-hard.txt), combines `top95.txt` and `hardest.txt` |
+| `norvig-hardlong.txt` | 1 | [go-sudoku](https://github.com/eliben/go-sudoku/blob/main/inputs/norvig-hardlong.txt), Norvig's random puzzle with many solutions |
+
+`norvig-hardlong.txt` is an exhaustive-search stress case: the CLI counts every
+solution before printing the first, so it can run for a long time. `cargo test`
+solves only two sampled corpus puzzles; the full collections are for manual runs.
