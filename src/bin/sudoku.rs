@@ -1,11 +1,13 @@
-//! Solve one Sudoku puzzle from stdin using the four-constraint encoding in
-//! knuth-resources/sudoku.w. Print the total solution count and the first
+//! Solve Sudoku puzzles from stdin using the four-constraint encoding in
+//! knuth-resources/sudoku.w. Print each puzzle's total solution count and first
 //! solution as a board.
 //!
 //! Accept Norvig's notation, also used by https://github.com/eliben/go-sudoku:
 //! digits 1 through 9 are givens, and 0 or . represent empty cells. All other
 //! characters are ignored, so compact strings and expanded grids use the same
 //! parser. Exactly 81 cells must remain after ignoring formatting.
+//! Batch input skips blank lines and lines whose first non-whitespace character
+//! is #. A puzzle ends at the line that brings its cell count to 81.
 //!
 //! Each table row represents placing one digit in one cell. Table columns
 //! represent the constraints that placement satisfies. Index board rows by r
@@ -155,6 +157,58 @@ impl Board {
     }
 }
 
+/// Parse compact or expanded puzzles, retaining each puzzle's starting line.
+/// Blank lines, formatting-only lines, and full-line # comments are ignored.
+/// A puzzle ends at a line boundary once it has 81 cells; excess cells are an
+/// error, rather than being carried into the next puzzle. EOF with a partial
+/// puzzle and input containing no puzzles are also errors.
+fn parse_puzzles(input: &str) -> Result<Vec<(usize, Board)>, String> {
+    let mut puzzles = Vec::new();
+    let mut pending = String::new();
+    let mut start_line = 0;
+    for (index, line) in input.lines().enumerate() {
+        let line = line.trim();
+        if line.starts_with('#') {
+            continue;
+        }
+        let cells: String = line
+            .chars()
+            .filter(|ch| ch.is_ascii_digit() || *ch == '.')
+            .collect();
+        if cells.is_empty() {
+            continue;
+        }
+        if pending.is_empty() {
+            start_line = index + 1;
+        }
+        pending.push_str(&cells);
+        if pending.len() >= 81 {
+            // Let Board::parse reject excess cells and conflicting givens.
+            // Completing only at line boundaries keeps a malformed compact
+            // puzzle from being silently split into several puzzles.
+            let board = Board::parse(&pending).map_err(|error| {
+                format!(
+                    "puzzle {} (starting on line {start_line}): {error}",
+                    puzzles.len() + 1,
+                )
+            })?;
+            puzzles.push((start_line, board));
+            pending.clear();
+        }
+    }
+    if !pending.is_empty() {
+        return Err(format!(
+            "puzzle {} (starting on line {start_line}): expected 81 cells, found {}",
+            puzzles.len() + 1,
+            pending.len(),
+        ));
+    }
+    if puzzles.is_empty() {
+        return Err("no puzzles found".to_owned());
+    }
+    Ok(puzzles)
+}
+
 /// Draw a Sudoku solution as a grid with spaces and 3-by-3 box separators.
 ///
 /// `rows` is the result of `Solution::rows()` for a solution of
@@ -202,29 +256,35 @@ fn format_board(rows: &[Vec<String>]) -> String {
 fn main() -> ExitCode {
     let result = io::read_to_string(io::stdin().lock())
         .map_err(|error| error.to_string())
-        .and_then(|input| Board::parse(&input));
+        .and_then(|input| parse_puzzles(&input));
     match result {
-        Ok(board) => {
-            let givens = board.cells.iter().filter(|&&digit| digit != 0).count();
-            println!("Read Sudoku board with {givens} givens.");
-            let mut table = board.to_table();
-            println!(
-                "Built table with {} columns and {} candidate rows.",
-                table.columns().len() - 1,
-                (table.nodes().len() - table.columns().len()) / 4,
-            );
-            let mut count = 0u64;
-            let mut first_solution = None;
-            search(&mut table, |solution| {
-                count += 1;
-                if first_solution.is_none() {
-                    first_solution = Some(solution.rows());
+        Ok(puzzles) => {
+            for (index, (line, board)) in puzzles.into_iter().enumerate() {
+                if index > 0 {
+                    println!();
                 }
-            });
-            println!("Solutions: {count}");
-            if let Some(rows) = first_solution {
-                println!("First solution:");
-                println!("{}", format_board(&rows));
+                println!("Puzzle {} (starting on line {line}):", index + 1);
+                let givens = board.cells.iter().filter(|&&digit| digit != 0).count();
+                println!("Read Sudoku board with {givens} givens.");
+                let mut table = board.to_table();
+                println!(
+                    "Built table with {} columns and {} candidate rows.",
+                    table.columns().len() - 1,
+                    (table.nodes().len() - table.columns().len()) / 4,
+                );
+                let mut count = 0u64;
+                let mut first_solution = None;
+                search(&mut table, |solution| {
+                    count += 1;
+                    if first_solution.is_none() {
+                        first_solution = Some(solution.rows());
+                    }
+                });
+                println!("Solutions: {count}");
+                if let Some(rows) = first_solution {
+                    println!("First solution:");
+                    println!("{}", format_board(&rows));
+                }
             }
             ExitCode::SUCCESS
         }
@@ -380,6 +440,82 @@ mod tests {
     fn accepts_equal_givens_across_box_boundaries() {
         for (first, second) in [(20, 30), (23, 33), (47, 57), (50, 60)] {
             assert!(Board::parse(&two_givens(first, second, '5')).is_ok());
+        }
+    }
+
+    #[test]
+    fn parses_compact_batch_with_comments_and_blank_lines() {
+        // Comments contain digits and dots that must not count as cells. Also
+        // exercise CRLF input and a final puzzle without a trailing newline.
+        let input = format!(
+            "\r\n  # puzzles 1..9\r\n{COMPACT}\r\n\r\n\t# puzzle 2\r\n{}",
+            COMPACT.replace('.', "0"),
+        );
+        let board = Board::parse(COMPACT).unwrap();
+        assert_eq!(
+            parse_puzzles(&input).unwrap(),
+            [(3, board.clone()), (6, board)],
+        );
+    }
+
+    #[test]
+    fn parses_mixed_compact_and_expanded_puzzles() {
+        let expanded = EXPANDED.replace(
+            "------+-------+------",
+            "\n  # box separator 1..9\n------+-------+------",
+        );
+        let input = format!("{COMPACT}\n{expanded}\n{COMPACT}");
+        let puzzles = parse_puzzles(&input).unwrap();
+        assert_eq!(puzzles.len(), 3);
+        assert_eq!(puzzles[0].0, 1);
+        assert_eq!(puzzles[1].0, 3);
+        let expected = Board::parse(COMPACT).unwrap();
+        assert!(puzzles.iter().all(|(_, board)| board == &expected));
+    }
+
+    #[test]
+    fn accepts_puzzle_wrapped_across_arbitrary_lines() {
+        let input = format!(
+            "{}\n---+---\n\n# continued 1..9\n{}",
+            &COMPACT[..30],
+            &COMPACT[30..],
+        );
+        assert_eq!(
+            parse_puzzles(&input).unwrap(),
+            [(1, Board::parse(COMPACT).unwrap())],
+        );
+    }
+
+    #[test]
+    fn batch_length_errors_identify_puzzle_and_starting_line() {
+        for count in [1, 72, 80, 82, 162] {
+            let input = format!("# header\n{COMPACT}\n\n{}", ".".repeat(count));
+            assert_eq!(
+                parse_puzzles(&input).unwrap_err(),
+                format!("puzzle 2 (starting on line 4): expected 81 cells, found {count}"),
+            );
+        }
+        // An incomplete puzzle must not take just part of the next compact line.
+        let input = format!("{}\n{COMPACT}", ".".repeat(80));
+        assert_eq!(
+            parse_puzzles(&input).unwrap_err(),
+            "puzzle 1 (starting on line 1): expected 81 cells, found 161",
+        );
+    }
+
+    #[test]
+    fn batch_conflict_errors_identify_puzzle_and_starting_line() {
+        let input = format!("{COMPACT}\n# puzzle 2\n11{}", ".".repeat(79));
+        assert_eq!(
+            parse_puzzles(&input).unwrap_err(),
+            "puzzle 2 (starting on line 3): duplicate digit 1 in row 1",
+        );
+    }
+
+    #[test]
+    fn rejects_input_without_puzzles() {
+        for input in ["", " \n\t\n", "  # 0123456789...\n---+---\n"] {
+            assert_eq!(parse_puzzles(input).unwrap_err(), "no puzzles found");
         }
     }
 
@@ -554,5 +690,34 @@ mod tests {
         }
         rows.reverse();
         assert_eq!(format_board(&rows), FORMATTED_SOLUTION);
+    }
+
+    #[test]
+    fn solves_representative_norvig_puzzles() {
+        let puzzles = parse_puzzles(include_str!("../../tests/data/norvig-hard.txt")).unwrap();
+        assert_eq!(puzzles.len(), 106);
+        // Sample both ends of the corpus; the full set can be run with the CLI.
+        for index in [0, puzzles.len() - 1] {
+            let (line, board) = &puzzles[index];
+            let context = format!("puzzle {} (starting on line {line})", index + 1);
+            let mut table = board.to_table();
+            let mut count = 0;
+            search(&mut table, |solution| {
+                count += 1;
+                // Parsing checks for duplicate digits in every row, column, and
+                // box. Requiring every cell to be filled makes this a complete
+                // Sudoku solution, rather than just a consistent partial board.
+                let solved = Board::parse(&format_board(&solution.rows()))
+                    .unwrap_or_else(|error| panic!("{context}: {error}"));
+                assert!(solved.cells.iter().all(|&digit| digit != 0), "{context}");
+                for (cell, (&given, &digit)) in board.cells.iter().zip(&solved.cells).enumerate() {
+                    assert!(
+                        given == 0 || given == digit,
+                        "{context}: given at cell {cell} changed from {given} to {digit}",
+                    );
+                }
+            });
+            assert_eq!(count, 1, "{context}");
+        }
     }
 }

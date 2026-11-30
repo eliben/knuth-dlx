@@ -2,7 +2,7 @@
 
 Knuth's dancing links (DLX) algorithm implementation
 
-The shared table representation and search code live in `src/lib.rs`. The two
+The shared table representation and search code live in `src/lib.rs`. The
 binaries in `src/bin/` can be run with Cargo.
 
 ## dlx (default binary)
@@ -58,3 +58,41 @@ with any positive integer N for an N-by-N board. It prints the total number of
 solutions and the first solution as a board (`Q` for queens, `.` for empty
 squares). Rotations and reflections count separately. If no solution exists,
 it prints `Solutions: 0` without a board.
+
+## sudoku
+
+`cargo run --release --bin sudoku -- < puzzles.txt` solves Sudoku puzzles from
+stdin. For each puzzle, it prints its number and starting input line, the table
+size, the total solution count, and the first solution as a grid. It enumerates
+all solutions even though only the first is displayed. An unsatisfiable puzzle
+prints `Solutions: 0` without a grid; processing continues with the next puzzle.
+
+Input uses [Norvig's notation](https://www.norvig.com/sudoku.html), also used by
+[go-sudoku](https://github.com/eliben/go-sudoku): digits `1` through `9` are
+givens, and `0` or `.` represent empty cells. Other characters are ignored.
+For example, a compact puzzle occupies one line:
+
+```text
+4.....8.5.3..........7......2.....6.....8.4......1.......6.3.7.5..2.....1.4......
+```
+
+The same puzzle can be written as an expanded grid:
+
+```text
+4 . . | . . . | 8 . 5
+. 3 . | . . . | . . .
+. . . | 7 . . | . . .
+------+-------+------
+. 2 . | . . . | . 6 .
+. . . | . 8 . | 4 . .
+. . . | . 1 . | . . .
+------+-------+------
+. . . | 6 . 3 | . 7 .
+5 . . | 2 . . | . . .
+1 . 4 | . . . | . . .
+```
+
+Compact and expanded puzzles can be mixed in a file. Each puzzle ends at the
+line that brings its cell count to exactly 81; no blank separator is required.
+Blank lines and lines whose first non-whitespace character is `#` are ignored,
+including within expanded grids.
