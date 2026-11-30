@@ -47,14 +47,15 @@
 //! `p47 r43 c73 b53`. The alternative 6 at (4, 7) is never added. Placements of
 //! 3 in other cells of row 4, column 7, or box 5 remain until DLX eliminates
 //! them when it selects the given. Its smallest-column heuristic selects these
-//! forced placements before branching.
+//! forced placements before branching. Conflicting givens force incompatible
+//! placements, so DLX reports no solutions; parsing need not detect conflicts.
 //!
 //! This leaves constraint propagation to DLX instead of pruning the table at
 //! construction as sudoku.w does. An empty board has 81 * 9 = 729 candidate
 //! rows, a completed board has 81, and a board with g givens has 729 - 8*g.
 //! Every solution selects 81 rows, including placements for the givens.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io;
 use std::process::ExitCode;
 
@@ -68,10 +69,8 @@ struct Board {
 }
 
 impl Board {
-    /// Parse one board and reject repeated givens in any row, column, or box.
-    /// This preserves empty cells; it does not propagate constraints or check
-    /// whether the puzzle has a solution. Error messages use one-based indices,
-    /// with boxes numbered left to right, then top to bottom.
+    /// Parse exactly 81 cells, preserving givens and empty cells.
+    /// Conflicts and solvability are left to the exact-cover search.
     fn parse(input: &str) -> Result<Self, String> {
         let digits: Vec<u8> = input
             .chars()
@@ -85,34 +84,11 @@ impl Board {
             .try_into()
             .map_err(|digits: Vec<u8>| format!("expected 81 cells, found {}", digits.len()))?;
 
-        // DLX would find no solution for conflicting givens. Detect them here
-        // to report the offending digit and unit instead of just "no solution".
-        let mut seen = HashSet::new();
-        for (index, &digit) in cells.iter().enumerate() {
-            if digit == 0 {
-                continue;
-            }
-            let row = index / 9;
-            let column = index % 9;
-
-            // Group rows and columns into 3-by-3 boxes, numbered 0..8 in
-            // row-major order: 0, 1, 2 across the top, then 3, 4, 5, etc.
-            let box_index = (row / 3) * 3 + column / 3;
-
-            // Record each digit's use in its row, column, and box. Including
-            // the kind in the key keeps, for example, row 0 and column 0
-            // distinct. insert returns false if the key was already present.
-            for (kind, unit) in [("row", row), ("column", column), ("box", box_index)] {
-                if !seen.insert((kind, unit, digit)) {
-                    return Err(format!("duplicate digit {digit} in {kind} {}", unit + 1));
-                }
-            }
-        }
         Ok(Self { cells })
     }
 
     /// Build an exact-cover table using the encoding above.
-    /// Assumes this board has been validated by `Board::parse`.
+    /// Assumes all cells are in 0..=9, as returned by `Board::parse`.
     fn to_table(&self) -> Table {
         // Map all 324 constraints to their Table column IDs. Use Knuth's order:
         // positions first, then row/column/box constraints for each unit and
@@ -183,7 +159,7 @@ fn parse_puzzles(input: &str) -> Result<Vec<(usize, Board)>, String> {
         }
         pending.push_str(&cells);
         if pending.len() >= 81 {
-            // Let Board::parse reject excess cells and conflicting givens.
+            // Let Board::parse reject excess cells.
             // Completing only at line boundaries keeps a malformed compact
             // puzzle from being silently split into several puzzles.
             let board = Board::parse(&pending).map_err(|error| {
@@ -407,39 +383,20 @@ mod tests {
     }
 
     #[test]
-    fn rejects_duplicate_givens_in_a_row() {
-        // Same row, different columns and boxes.
-        assert_eq!(
-            Board::parse(&two_givens(72, 80, '9')).unwrap_err(),
-            "duplicate digit 9 in row 9",
-        );
-    }
-
-    #[test]
-    fn rejects_duplicate_givens_in_a_column() {
-        // Same column, different rows and boxes.
-        assert_eq!(
-            Board::parse(&two_givens(8, 80, '1')).unwrap_err(),
-            "duplicate digit 1 in column 9",
-        );
-    }
-
-    #[test]
-    fn rejects_duplicate_givens_in_each_box() {
+    fn conflicting_givens_parse_but_have_no_solution() {
+        let mut inputs = vec![
+            two_givens(72, 80, '9'),         // Same row, different columns and boxes.
+            two_givens(8, 80, '1'),          // Same column, different rows and boxes.
+            COMPLETED.replacen('4', "1", 1), // A filled but invalid board.
+        ];
         for box_index in 0..9 {
             // Top-left and center cells share only a box, not a row or column.
             let first = (box_index / 3) * 27 + (box_index % 3) * 3;
-            assert_eq!(
-                Board::parse(&two_givens(first, first + 10, '5')).unwrap_err(),
-                format!("duplicate digit 5 in box {}", box_index + 1),
-            );
+            inputs.push(two_givens(first, first + 10, '5'));
         }
-    }
-
-    #[test]
-    fn accepts_equal_givens_across_box_boundaries() {
-        for (first, second) in [(20, 30), (23, 33), (47, 57), (50, 60)] {
-            assert!(Board::parse(&two_givens(first, second, '5')).is_ok());
+        for input in inputs {
+            let mut table = Board::parse(&input).unwrap().to_table();
+            search(&mut table, |_| panic!("unexpected solution for {input}"));
         }
     }
 
@@ -504,12 +461,20 @@ mod tests {
     }
 
     #[test]
-    fn batch_conflict_errors_identify_puzzle_and_starting_line() {
-        let input = format!("{COMPACT}\n# puzzle 2\n11{}", ".".repeat(79));
-        assert_eq!(
-            parse_puzzles(&input).unwrap_err(),
-            "puzzle 2 (starting on line 3): duplicate digit 1 in row 1",
-        );
+    fn conflicting_puzzle_does_not_reject_batch() {
+        let completed = COMPLETED.replace('\n', "");
+        let input = format!("{completed}\n# puzzle 2\n11{}\n{completed}", ".".repeat(79));
+        let puzzles = parse_puzzles(&input).unwrap();
+        assert_eq!(puzzles.len(), 3);
+        for ((line, board), (expected_line, expected_count)) in
+            puzzles.iter().zip([(1, 1), (3, 0), (4, 1)])
+        {
+            assert_eq!(*line, expected_line);
+            let mut table = board.to_table();
+            let mut count = 0;
+            search(&mut table, |_| count += 1);
+            assert_eq!(count, expected_count, "puzzle starting on line {line}");
+        }
     }
 
     #[test]
@@ -707,12 +672,29 @@ mod tests {
             let mut count = 0;
             search(&mut table, |solution| {
                 count += 1;
-                // Parsing checks for duplicate digits in every row, column, and
-                // box. Requiring every cell to be filled makes this a complete
-                // Sudoku solution, rather than just a consistent partial board.
                 let solved = Board::parse(&format_board(&solution.rows()))
                     .unwrap_or_else(|error| panic!("{context}: {error}"));
-                assert!(solved.cells.iter().all(|&digit| digit != 0), "{context}");
+                // Parsing only decodes cells; validate each Sudoku unit here.
+                for unit in 0..9 {
+                    let row: [u8; 9] =
+                        std::array::from_fn(|column| solved.cells[unit * 9 + column]);
+                    let column = std::array::from_fn(|row| solved.cells[row * 9 + unit]);
+                    let box_row = (unit / 3) * 3;
+                    let box_column = (unit % 3) * 3;
+                    let box_digits = std::array::from_fn(|offset| {
+                        solved.cells[(box_row + offset / 3) * 9 + box_column + offset % 3]
+                    });
+                    for (kind, mut digits) in
+                        [("row", row), ("column", column), ("box", box_digits)]
+                    {
+                        digits.sort_unstable();
+                        assert_eq!(
+                            digits,
+                            [1, 2, 3, 4, 5, 6, 7, 8, 9],
+                            "{context}: {kind} {unit}"
+                        );
+                    }
+                }
                 for (cell, (&given, &digit)) in board.cells.iter().zip(&solved.cells).enumerate() {
                     assert!(
                         given == 0 || given == digit,

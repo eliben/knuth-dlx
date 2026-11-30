@@ -61,22 +61,20 @@ it prints `Solutions: 0` without a board.
 
 ## sudoku
 
-`cargo run --release --bin sudoku -- < puzzles.txt` solves Sudoku puzzles from
-stdin. For each puzzle, it prints its number and starting input line, the table
-size, the total solution count, and the first solution as a grid. It enumerates
-all solutions even though only the first is displayed. An unsatisfiable puzzle
-prints `Solutions: 0` without a grid; processing continues with the next puzzle.
+`cargo run --release --bin sudoku -- < puzzles.txt` reads puzzles from stdin,
+counts all solutions, and displays the first solution for each puzzle.
+Unsatisfiable puzzles print `Solutions: 0`.
 
 Input uses [Norvig's notation](https://www.norvig.com/sudoku.html), also used by
 [go-sudoku](https://github.com/eliben/go-sudoku): digits `1` through `9` are
 givens, and `0` or `.` represent empty cells. Other characters are ignored.
-For example, a compact puzzle occupies one line:
+Puzzles can be compact:
 
 ```text
 4.....8.5.3..........7......2.....6.....8.4......1.......6.3.7.5..2.....1.4......
 ```
 
-The same puzzle can be written as an expanded grid:
+Or expanded:
 
 ```text
 4 . . | . . . | 8 . 5
@@ -92,23 +90,20 @@ The same puzzle can be written as an expanded grid:
 1 . 4 | . . . | . . .
 ```
 
-Compact and expanded puzzles can be mixed in a file. Each puzzle ends at the
-line that brings its cell count to exactly 81; no blank separator is required.
-Blank lines and lines whose first non-whitespace character is `#` are ignored,
-including within expanded grids.
+Formats can be mixed. Each puzzle ends on the line that completes its 81 cells;
+no separator is required. Blank lines and lines starting with `#` (after optional
+whitespace) are ignored.
 
-Puzzle collections in `testdata` can be run directly, for example:
+Included collections can be run directly:
 
 ```sh
 cargo run --release --bin sudoku -- < testdata/top95.txt
 ```
 
-Substitute any of these `.txt` files:
-
-| File | Puzzles | Source and format |
+| File in `testdata/` | Puzzles | Source |
 | --- | ---: | --- |
-| `easy50.txt` | 50 | [Norvig](https://www.norvig.com/easy50.txt), expanded grids separated by `========` |
-| `top95.txt` | 95 | [Norvig](https://www.norvig.com/top95.txt), compact grids |
-| `hardest.txt` | 11 | [Norvig](https://www.norvig.com/hardest.txt), compact grids |
-| `norvig-easy50.txt` | 50 | [go-sudoku](https://github.com/eliben/go-sudoku/blob/main/inputs/norvig-easy50.txt), compact version of `easy50.txt` |
-| `norvig-hard.txt` | 106 | [go-sudoku](https://github.com/eliben/go-sudoku/blob/main/inputs/norvig-hard.txt), combines `top95.txt` and `hardest.txt` |
+| `easy50.txt` | 50 | [Norvig](https://www.norvig.com/easy50.txt) |
+| `top95.txt` | 95 | [Norvig](https://www.norvig.com/top95.txt) |
+| `hardest.txt` | 11 | [Norvig](https://www.norvig.com/hardest.txt) |
+| `norvig-easy50.txt` | 50 | [go-sudoku](https://github.com/eliben/go-sudoku/blob/main/inputs/norvig-easy50.txt), compact `easy50` |
+| `norvig-hard.txt` | 106 | [go-sudoku](https://github.com/eliben/go-sudoku/blob/main/inputs/norvig-hard.txt), `top95` + `hardest` |
