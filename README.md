@@ -97,10 +97,10 @@ line that brings its cell count to exactly 81; no blank separator is required.
 Blank lines and lines whose first non-whitespace character is `#` are ignored,
 including within expanded grids.
 
-Puzzle collections in `src/bin/testdata` can be run directly, for example:
+Puzzle collections in `testdata` can be run directly, for example:
 
 ```sh
-cargo run --release --bin sudoku -- < src/bin/testdata/top95.txt
+cargo run --release --bin sudoku -- < testdata/top95.txt
 ```
 
 Substitute any of these `.txt` files:

@@ -694,12 +694,15 @@ mod tests {
 
     #[test]
     fn solves_representative_norvig_puzzles() {
-        let puzzles = parse_puzzles(include_str!("testdata/norvig-hard.txt")).unwrap();
-        assert_eq!(puzzles.len(), 106);
-        // Sample both ends of the corpus; the full set can be run with the CLI.
-        for index in [0, puzzles.len() - 1] {
-            let (line, board) = &puzzles[index];
-            let context = format!("puzzle {} (starting on line {line})", index + 1);
+        let puzzles = [
+            ("top95", COMPACT),
+            (
+                "hardest",
+                "....7..2.8.......6.1.2.5...9.54....8.........3....85.1...3.2.8.4.......9.7..6....",
+            ),
+        ];
+        for (context, input) in puzzles {
+            let board = Board::parse(input).unwrap();
             let mut table = board.to_table();
             let mut count = 0;
             search(&mut table, |solution| {
