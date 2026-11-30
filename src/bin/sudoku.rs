@@ -1,5 +1,6 @@
-//! Read one Sudoku puzzle from stdin and build its exact-cover table using the
-//! four-constraint encoding in knuth-resources/sudoku.w.
+//! Solve one Sudoku puzzle from stdin using the four-constraint encoding in
+//! knuth-resources/sudoku.w. Print the total solution count and the first
+//! solution as a board.
 //!
 //! Accept Norvig's notation, also used by https://github.com/eliben/go-sudoku:
 //! digits 1 through 9 are givens, and 0 or . represent empty cells. All other
@@ -55,7 +56,7 @@ use std::collections::{HashMap, HashSet};
 use std::io;
 use std::process::ExitCode;
 
-use dlx::{ColumnKind, Table};
+use dlx::{ColumnKind, Table, search};
 
 /// A Sudoku board in row-major order, with 0 for empty cells and 1..=9 for
 /// givens.
@@ -154,6 +155,50 @@ impl Board {
     }
 }
 
+/// Draw a Sudoku solution as a grid with spaces and 3-by-3 box separators.
+///
+/// `rows` is the result of `Solution::rows()` for a solution of
+/// `Board::to_table`. It contains all 81 placements, including givens. For
+/// example, a row with p47 and r43 places digit 3 at board row 4, column 7.
+/// Placements and their column names may be in any order; c and b names are
+/// ignored.
+///
+/// Assumes a valid Sudoku solution; conflicts and missing placements are not
+/// checked. Missing or malformed column names may panic.
+fn format_board(rows: &[Vec<String>]) -> String {
+    let mut board = [["."; 9]; 9];
+    for placement in rows {
+        // Search can start a selected row at any node. Locate the position and
+        // row-digit constraints by name, then decode their single-digit
+        // indices.
+        let position = placement
+            .iter()
+            .find_map(|name| name.strip_prefix('p'))
+            .unwrap();
+        let row_digit = placement
+            .iter()
+            .find_map(|name| name.strip_prefix('r'))
+            .unwrap();
+        let row: usize = position[..1].parse().unwrap();
+        let column: usize = position[1..].parse().unwrap();
+        board[row][column] = &row_digit[1..];
+    }
+
+    let mut lines = Vec::new();
+    for (index, row) in board.iter().enumerate() {
+        if index > 0 && index % 3 == 0 {
+            lines.push("------+-------+------".to_owned());
+        }
+        lines.push(
+            row.chunks(3)
+                .map(|group| group.join(" "))
+                .collect::<Vec<_>>()
+                .join(" | "),
+        );
+    }
+    lines.join("\n")
+}
+
 fn main() -> ExitCode {
     let result = io::read_to_string(io::stdin().lock())
         .map_err(|error| error.to_string())
@@ -162,12 +207,25 @@ fn main() -> ExitCode {
         Ok(board) => {
             let givens = board.cells.iter().filter(|&&digit| digit != 0).count();
             println!("Read Sudoku board with {givens} givens.");
-            let table = board.to_table();
+            let mut table = board.to_table();
             println!(
                 "Built table with {} columns and {} candidate rows.",
                 table.columns().len() - 1,
                 (table.nodes().len() - table.columns().len()) / 4,
             );
+            let mut count = 0u64;
+            let mut first_solution = None;
+            search(&mut table, |solution| {
+                count += 1;
+                if first_solution.is_none() {
+                    first_solution = Some(solution.rows());
+                }
+            });
+            println!("Solutions: {count}");
+            if let Some(rows) = first_solution {
+                println!("First solution:");
+                println!("{}", format_board(&rows));
+            }
             ExitCode::SUCCESS
         }
         Err(error) => {
@@ -198,6 +256,17 @@ mod tests {
         1 . 4 | . . . | . . .
     ";
     const COMPLETED: &str = "417369825\n632158947\n958724316\n825437169\n791586432\n346912758\n289643571\n573291684\n164875293";
+    const FORMATTED_SOLUTION: &str = "4 1 7 | 3 6 9 | 8 2 5
+6 3 2 | 1 5 8 | 9 4 7
+9 5 8 | 7 2 4 | 3 1 6
+------+-------+------
+8 2 5 | 4 3 7 | 1 6 9
+7 9 1 | 5 8 6 | 4 3 2
+3 4 6 | 9 1 2 | 7 5 8
+------+-------+------
+2 8 9 | 6 4 3 | 5 7 1
+5 7 3 | 2 9 1 | 6 8 4
+1 6 4 | 8 7 5 | 2 9 3";
 
     #[test]
     fn parses_compact_board_in_row_major_order() {
@@ -397,11 +466,7 @@ mod tests {
             count += 1;
             assert_eq!(solution.row_nodes().len(), 81);
             let rows = solution.rows();
-            let placement = rows
-                .iter()
-                .find(|row| row.iter().any(|n| n == "p47"))
-                .unwrap();
-            assert!(placement.iter().any(|n| n == "r43"));
+            assert_eq!(format_board(&rows), FORMATTED_SOLUTION);
         });
         assert_eq!(count, 1);
     }
@@ -417,6 +482,7 @@ mod tests {
         dlx::search(&mut table, |solution| {
             count += 1;
             assert_eq!(solution.row_nodes().len(), 81);
+            assert_eq!(format_board(&solution.rows()), FORMATTED_SOLUTION);
         });
         assert_eq!(count, 1);
     }
@@ -432,5 +498,61 @@ mod tests {
         let mut count = 0;
         dlx::search(&mut table, |_| count += 1);
         assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn solves_norvig_puzzle_in_both_formats() {
+        for input in [COMPACT, EXPANDED] {
+            let mut table = Board::parse(input).unwrap().to_table();
+            let mut solutions = Vec::new();
+            search(&mut table, |solution| {
+                solutions.push(format_board(&solution.rows()));
+            });
+            assert_eq!(solutions, [FORMATTED_SOLUTION]);
+        }
+    }
+
+    #[test]
+    fn finds_both_solutions_of_four_empty_cells() {
+        let completed = Board::parse(COMPLETED).unwrap();
+        let mut puzzle = completed.clone();
+        // Rows 0 and 1 contain (1, 3) and (3, 1) in columns 1 and 3. Removing
+        // these four givens allows either arrangement while preserving each box.
+        for index in [1, 3, 10, 12] {
+            puzzle.cells[index] = 0;
+        }
+        let mut alternative = completed.clone();
+        alternative.cells.swap(1, 3);
+        alternative.cells.swap(10, 12);
+
+        let mut table = puzzle.to_table();
+        let mut solutions = Vec::new();
+        search(&mut table, |solution| {
+            solutions.push(Board::parse(&format_board(&solution.rows())).unwrap());
+        });
+        assert_eq!(solutions.len(), 2);
+        assert!(solutions.contains(&completed));
+        assert!(solutions.contains(&alternative));
+    }
+
+    #[test]
+    fn board_uses_constraint_names_regardless_of_order() {
+        let completed = Board::parse(COMPLETED).unwrap();
+        let mut rows = Vec::new();
+        for (index, digit) in completed.cells.iter().enumerate() {
+            let row = index / 9;
+            let column = index % 9;
+            let box_index = (row / 3) * 3 + column / 3;
+            let mut names = vec![
+                format!("p{row}{column}"),
+                format!("r{row}{digit}"),
+                format!("c{column}{digit}"),
+                format!("b{box_index}{digit}"),
+            ];
+            names.rotate_left(index % 4);
+            rows.push(names);
+        }
+        rows.reverse();
+        assert_eq!(format_board(&rows), FORMATTED_SOLUTION);
     }
 }
